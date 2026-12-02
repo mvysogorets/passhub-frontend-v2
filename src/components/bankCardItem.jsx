@@ -21,6 +21,8 @@ function BankCardItem(props) {
   let trClass = props.searchMode ? "search-mode" : "";
   trClass += props.newItem ? "new-item" : "";
 
+  let itemName = item.cleartext[1];
+
   const td1 = (
 
     <>
@@ -33,7 +35,7 @@ function BankCardItem(props) {
         >
           <use href="#credit_card"></use>
         </svg>
-        {item.cleartext[1]}
+        {item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName)}
       </div>
       {props.searchMode && (
         <div className="search-path">
@@ -53,6 +55,7 @@ function BankCardItem(props) {
         onClick={showModal}
         style={{ cursor: "pointer" }}
       >
+
         {td1}
       </td>
       <td

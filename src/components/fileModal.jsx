@@ -189,7 +189,7 @@ function FileModal(props) {
         progress.unlock();
         const result = reply.data;
         if (result.status === "Ok") {
-          const { filename, buf } = passhubCrypto.decryptFile(result, aesKey);
+          const { filename, buf, pass } = passhubCrypto.decryptFile(result, aesKey);
           const mime = getMimeByExt(filename);
           const blob = new Blob([buf], { type: mime });
           callBack(blob, filename);

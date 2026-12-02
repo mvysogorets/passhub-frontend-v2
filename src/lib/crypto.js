@@ -361,7 +361,10 @@ function decodeItemGCM(item, aesKey) {
   decipher.start({ iv: atob(item.iv), tag: atob(item.tag) });
   decipher.update(forge.util.createBuffer(atob(item.data)));
   const pass = decipher.finish();
-  return decipher.output.toString('utf8').split('\0');
+  if (!pass) {
+    console.log('pass', pass);
+  }
+  return { cleartext: decipher.output.toString('utf8').split('\0'), error: !pass };
 }
 
 
@@ -381,8 +384,11 @@ function decodeItem(item, aesKey) {
 
 
   if ((item.version === 3) || (item.version === 4) || (item.version === 5) || (item.version === 6)) {
-    const cleartext = decodeItemGCM(item, aesKey);
+    const { cleartext, error } = decodeItemGCM(item, aesKey);
     item.cleartext = cleartext;
+    if (error) {
+      item.decryptionError = error;
+    }
     return;
     //    return decodeItemGCM(item, aesKey);
   }
@@ -397,8 +403,6 @@ function decodeItem(item, aesKey) {
     const creds = decipher.output.toString('utf8').split('\0');
     item.cleartext = [item.title, creds[0], creds[1], item.url, item.notes];
     return;
-    //    return [item.title, creds[0], creds[1], item.url, item.notes];
-
   }
   if (item.version === 2) {
     const encryptedData = forge.util.hexToBytes(item.data);
@@ -407,11 +411,11 @@ function decodeItem(item, aesKey) {
     let cleartext = decipher.output.toString('utf8').split('\0');
     item.cleartext = cleartext;
     return;
-    // return decipher.output.toString('utf8').split('\0');
-
   }
-  alert(`Error 450: cannot decode data version ${item.version}`); //  ??
-  return null;
+  item.version = -1;
+  item.cleartext = ["Incompatible Item format"];
+  //alert(`Error 450: cannot decode data version ${item.version}`); //  ??
+  return;
 }
 
 function decodeFolder(item, aesKey) {
@@ -570,7 +574,8 @@ function encryptFile(pFileContent, aesKey) {
 }
 
 const decryptFile = (fileObj, aesKey) => {
-  const filename = decodeItemGCM(fileObj.filename, aesKey)[0];
+  const { cleartext } = decodeItemGCM(fileObj.filename, aesKey);
+  const filename = cleartext[0];
   const keyDecipher = forge.cipher.createDecipher('AES-ECB', aesKey);
   keyDecipher.start({ iv: atob(fileObj.file.iv) });
   keyDecipher.update(forge.util.createBuffer(atob(fileObj.file.key)));
@@ -579,7 +584,8 @@ const decryptFile = (fileObj, aesKey) => {
   const decipher = forge.cipher.createDecipher('AES-GCM', fileAesKey);
   decipher.start({ iv: atob(fileObj.file.iv), tag: atob(fileObj.file.tag) });
   decipher.update(forge.util.createBuffer(atob(fileObj.file.data)));
-  const success = decipher.finish(); // got false actully, still decrypted ok????
+  const pass = decipher.finish(); // got false actully, still decrypted ok????
+
   const { length } = decipher.output.data;
   const buf = new ArrayBuffer(length);
   const arr = new Uint8Array(buf);
@@ -587,7 +593,7 @@ const decryptFile = (fileObj, aesKey) => {
   while (++i < length) {
     arr[i] = decipher.output.data.charCodeAt(i);
   }
-  return { filename, buf };
+  return { filename, buf, pass };
 };
 
 function moveFile1(item, srcSafe, dstSafe) {

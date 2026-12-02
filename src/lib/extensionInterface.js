@@ -124,6 +124,7 @@ function sendCTS() {
 function sendCredentials(s) {
 
     let url = s.url;
+    url = url.replace(/^(https:\/\/)?\*\./i, "$1");
     if (url.search('://') == -1) {
         url = `https://${url}`;
     }
@@ -185,6 +186,9 @@ async function openInExtension(item, url) {
             }
         }
     } else {
+        // remove wildcard prefix: "*.example.com" or "https://*.example.com"
+        url = url.replace(/^(https:\/\/)?\*\./i, "$1");
+
         if (url.search('://') == -1) {
             url = `https://${url}`;
         }

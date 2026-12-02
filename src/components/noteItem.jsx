@@ -15,6 +15,9 @@ function NoteItem(props) {
     // Tell the browser both copy and move are possible
     ev.effectAllowed = "copyMove";
   }
+
+  const itemName = item.cleartext[0];
+
   const td1 = (
     <>
       <div
@@ -31,7 +34,7 @@ function NoteItem(props) {
         >
           <use href="#i-note"></use>
         </svg>
-        {item.cleartext[0]}
+        {item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName)}
       </div>
       {props.searchMode && (
         <div className="search-path">

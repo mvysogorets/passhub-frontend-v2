@@ -15,6 +15,9 @@ function AddressItem(props) {
     // Tell the browser both copy and move are possible
     ev.effectAllowed = "copyMove";
   }
+
+  let itemName = item.cleartext[1];
+
   const td1 = (
     <>
       <div
@@ -31,7 +34,7 @@ function AddressItem(props) {
         >
           <use href="#geo-alt"></use>
         </svg>
-        {item.cleartext[1]}
+        {item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName)}
       </div>
       {props.searchMode && (
         <div className="search-path">

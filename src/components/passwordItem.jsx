@@ -47,6 +47,10 @@ function PasswordItem(props) {
   trClass += props.newItem ? "new-item" : "";
 
 
+  { item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName) }
+
+  let itemName = item.cleartext[0];
+
   return (
     <tr className={trClass} style={{ alignItems: "center" }}>
       <td
@@ -68,7 +72,8 @@ function PasswordItem(props) {
           >
             <use href="#i-key"></use>
           </svg>
-          {item.cleartext[0]}
+          {item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName)}
+
         </div>
         {props.searchMode && (
           <div className="search-path">

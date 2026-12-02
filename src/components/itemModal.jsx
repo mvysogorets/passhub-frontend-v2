@@ -270,6 +270,13 @@ if (history.length > 0) {
       centered
     >
       <ModalCross onClose={props.onClose}></ModalCross>
+
+      {props.args.item?.decryptionError ? (
+        <div className="error-message" style={{ padding: "16px 16px 0", textAlign: "center" }}>
+          Decrypted with errors. Use caution.
+        </div>
+      ) : null}
+
       <div
         className="d-sm-none"
         style={{ cursor: "pointer", margin: "18px 0", color: "var(--link-color);" }}

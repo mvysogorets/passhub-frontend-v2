@@ -13,6 +13,7 @@ import FileItem from "./fileItem";
 import AddressItem from "./addressItem";
 import PasskeyItem from "./passkeyItem";
 import IncompatibleItem from './incompatibltem';
+import DecryptedWithErrorsItem from './decryptedWithErrorsItem.jsx';
 
 import PasswordModal from "./passwordModal";
 import NoteModal from "./noteModal";
@@ -24,6 +25,7 @@ import CreateFileModal from "./createFileModal";
 import DeleteItemModal from "./deleteItemModal";
 import FolderNameModal from "./folderNameModal";
 import FolderMenuMobile from "./folderMenuMobile";
+import DecryptedWithErrorsModal from "./decryptedWithErrorsModal";
 
 import PathElement from "./pathElement";
 
@@ -31,7 +33,7 @@ import AddDropUp from "./addDropUp";
 import RefreshButton from './refreshButton';
 
 
-import { getFolderById, isPasswordItem, isFileItem, isBankCardItem, isAddressItem, isNoteItem, isPasskeyItem, isIncompatibleItem } from "../lib/utils";
+import { getFolderById, isPasswordItem, isFileItem, isBankCardItem, isAddressItem, isNoteItem, isPasskeyItem, isIncompatibleItem, isDecryptedWithErrorsItem } from "../lib/utils";
 
 function TablePane(props) {
 
@@ -541,6 +543,18 @@ function TablePane(props) {
                                                     //                                                    showItemModal("PasskeyModal", item)
                                                 }
                                             />
+                                        )) ||
+                                        (isDecryptedWithErrorsItem(f) && (
+                                            <DecryptedWithErrorsItem
+                                                item={f}
+                                                key={`item${f._id}`}
+                                                searchMode={props.searchMode}
+                                                newItem={newItemRef.current == f._id}
+                                                showModal={(item) => showItemModal("DecryptedWithErrorsModal", item)
+
+                                                    //                                                    showItemModal("PasskeyModal", item)
+                                                }
+                                            />
                                         ))
                                 )}
                             </tbody>
@@ -689,6 +703,15 @@ function TablePane(props) {
                     key="bcm"
                 ></BankCardModal>
 
+                <DecryptedWithErrorsModal
+                    show={showModal == "DecryptedWithErrorsModal"}
+                    args={itemModalArgs}
+                    onClose={(refresh = false, newFolderID) => {
+                        setShowModal("");
+                    }}
+                ></DecryptedWithErrorsModal>
+
+
                 <DeleteItemModal
                     show={showModal === "DeleteItemModal"}
                     folder={folder}
@@ -703,6 +726,8 @@ function TablePane(props) {
                         setShowModal("");
                     }}
                 ></FolderNameModal>
+
+
             </div>
         </Col>
     )

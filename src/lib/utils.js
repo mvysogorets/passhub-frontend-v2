@@ -334,10 +334,13 @@ function isPasteEnabled(status) {
 */
 
 function isPasswordItem(item) {
-  return !item.note && !item.file && item.version !== 5 && item.version !== 6 && item.version !== -1;
+  return !item.note && !item.file && item.version !== 5 && item.version !== 6 && item.version !== -1 && !isDecryptedWithErrorsItem(item);
 }
 
 function isFileItem(item) {
+  if (isDecryptedWithErrorsItem(item)) {
+    return false;
+  }
   return item.file ? true : false;
 }
 
@@ -352,7 +355,15 @@ function isIncompatibleItem(item) {
   return item.version === -1;
 }
 
+function isDecryptedWithErrorsItem(item) {
+
+  return item?.decryptionError;
+}
+
 function isNoteItem(item) {
+  if (isDecryptedWithErrorsItem(item)) {
+    return false;
+  }
   return item.note ? true : false;
 }
 
@@ -415,6 +426,7 @@ export {
   isBankCardItem,
   isAddressItem,
   isPasskeyItem,
-  isIncompatibleItem,
   isNoteItem,
+  isIncompatibleItem,
+  isDecryptedWithErrorsItem,
 };

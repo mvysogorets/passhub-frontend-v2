@@ -54,6 +54,8 @@ function FolderItem(props) {
       <use href="#angle"></use>
     </svg>
   );
+  let itemName = props.item.cleartext[0];
+  let name = props.item?.decryptionError ? (<span className="error-message" title="folder name decryption error"> {itemName} </span>) : (itemName);
 
   const td1 = (
     <>
@@ -61,7 +63,7 @@ function FolderItem(props) {
         <svg width="24" height="24" className="itemIcon" style={{ cursor: "move" }}>
           <use href="#i-folder"></use>
         </svg>
-        {props.item.cleartext[0]}
+        {name}
         {angleIcon}
       </div>
 
@@ -71,7 +73,7 @@ function FolderItem(props) {
           <svg width="24" height="24" className="itemIcon" style={{ cursor: "move" }}>
             <use href="#i-folder"></use>
           </svg>
-          {props.item.cleartext[0]}
+          {name}
         </div>
         {angleIcon}
       </div>

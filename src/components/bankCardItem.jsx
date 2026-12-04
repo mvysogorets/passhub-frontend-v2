@@ -35,7 +35,7 @@ function BankCardItem(props) {
         >
           <use href="#credit_card"></use>
         </svg>
-        {item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName)}
+        {itemName}
       </div>
       {props.searchMode && (
         <div className="search-path">

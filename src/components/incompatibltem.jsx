@@ -1,4 +1,3 @@
-import React from "react";
 import { lastModified } from "../lib/utils";
 
 function IncompatibleItem(props) {

@@ -43,6 +43,7 @@ export default function GroupPane(props) {
                 <div className="safe_scroll_control custom-scroll">
                     {groups.map(group => (
                         <Group
+                            key={group.id}
                             group={group}
                         />
                     ))}
@@ -61,9 +62,11 @@ export default function GroupPane(props) {
 
             <Menu id={"group-menu"}>
                 {["Users", "Safes", "Rename", "Delete"].map((itemName) => (
-                    <Item onClick={(e) => {
-                        props.handleGroupMenuClick(itemName, e.props.group);
-                    }}
+                    <Item
+                        key={itemName}
+                        onClick={(e) => {
+                            props.handleGroupMenuClick(itemName, e.props.group);
+                        }}
                     >
                         {itemName}
                     </Item>

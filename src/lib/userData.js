@@ -65,7 +65,7 @@ function decryptSafeData(safe, aesKey) {
   }
 
   for (const folder of safe.folders) {
-    folder.cleartext = passhubCrypto.decodeFolder(folder, aesKey);
+    Object.assign(folder, passhubCrypto.decodeFolder(folder, aesKey));  // cleartext, error
   }
 }
 
@@ -76,7 +76,10 @@ function decryptGroups(eGroups) {
   const promises = eGroups.map((group) =>
     passhubCrypto.decryptAesKey(group.encrypted_key_CSE).then((bstringKey) => {
       group.bstringKey = bstringKey;
-      group.name = passhubCrypto.decryptSafeName(group, group.bstringKey);
+      Object.assign(group, passhubCrypto.decryptSafeName(group, group.bstringKey));
+      if (group?.decryptionError) {
+        group.name = "<group>";
+      }
       return group;
     }
     ));
@@ -89,12 +92,14 @@ function decryptSafes(eSafes) {
     if (!safe.bstringKey) {
       return passhubCrypto.decryptAesKey(safe.key).then((bstringKey) => {
         safe.bstringKey = bstringKey;
-        safe.name = passhubCrypto.decryptSafeName(safe, safe.bstringKey);
+        // safe.name = passhubCrypto.decryptSafeName(safe, safe.bstringKey);
+        Object.assign(safe, passhubCrypto.decryptSafeName(safe, safe.bstringKey));
         return decryptSafeData(safe, safe.bstringKey);
       })
     } else {
       return Promise.resolve(0).then(() => {
-        safe.name = passhubCrypto.decryptSafeName(safe, safe.bstringKey);
+        //safe.name = passhubCrypto.decryptSafeName(safe, safe.bstringKey);
+        Object.assign(safe, passhubCrypto.decryptSafeName(safe, safe.bstringKey));
         return decryptSafeData(safe, safe.bstringKey);
       })
     }

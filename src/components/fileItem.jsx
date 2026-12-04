@@ -29,7 +29,7 @@ function FileItem(props) {
         >
           <use href="#i-file"></use>
         </svg>
-        {item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName)}
+        {item?.decryptionError ? (<span className="error-message"> {itemName} </span>) : (itemName)}
       </div>
       {props.searchMode && (
         <div className="search-path">

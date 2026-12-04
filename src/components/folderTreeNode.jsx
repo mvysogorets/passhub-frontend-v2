@@ -67,6 +67,9 @@ function FolderTreeNode(props) {
   const badge = ('sharedAt' in props.node) ? (<div style={{ width: 10, height: 10, borderRadius: 5, background: "red", position: "absolute", top: 11, left: 62 }}></div>) : '';
   // green badge: #00ba97
 
+  let folderName = props.node.name;
+
+  folderName = props.node?.decryptionError ? (<span className="error-message" title="folder name decryption error"> {folderName} </span>) : (folderName);
 
 
   if ("folders" in props.node && props.node.folders.length > 0) {
@@ -132,7 +135,7 @@ function FolderTreeNode(props) {
               whiteSpace: "nowrap",
             }}
           >
-            {props.node.name}
+            {folderName}
           </div>
           {menuDotsHere}
         </div>
@@ -171,7 +174,7 @@ function FolderTreeNode(props) {
             textOverflow: "ellipsis",
           }}
         >
-          {props.node.name}
+          {folderName}
         </div>
         {menuDotsHere}
       </div>

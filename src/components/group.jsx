@@ -13,8 +13,16 @@ function Group(props) {
     });
   };
 
+  const displayName = props.group.name;
+  const displayStyle = props.group.decryptionError ? { color: "red" } : {};
+  const displayTitle = props.group.decryptionError
+    ? "group name decrypted with errors, but you may still try to open it"
+    : "";
+
   return (
-    <div className="group" onClick={showGroupMenu} >{props.group.name}</div>
+    <div className="group" onClick={showGroupMenu} style={displayStyle} title={displayTitle}>
+      {displayName}
+    </div>
   )
 }
 

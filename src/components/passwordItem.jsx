@@ -46,9 +46,6 @@ function PasswordItem(props) {
   let trClass = props.searchMode ? "search-mode" : "";
   trClass += props.newItem ? "new-item" : "";
 
-
-  { item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName) }
-
   let itemName = item.cleartext[0];
 
   return (
@@ -72,7 +69,7 @@ function PasswordItem(props) {
           >
             <use href="#i-key"></use>
           </svg>
-          {item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName)}
+          {itemName}
 
         </div>
         {props.searchMode && (

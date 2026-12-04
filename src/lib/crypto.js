@@ -313,11 +313,27 @@ function decryptSafeName(safe, aesKey) {
     decipher.start({ iv: atob(safe.eName.iv), tag: atob(safe.eName.tag) });
     decipher.update(forge.util.createBuffer(atob(safe.eName.data)));
     const pass = decipher.finish();
-    return decipher.output.toString('utf8').split('\0')[0];
+    // let n = { name: pass ? decipher.output.toString('utf8').split('\0')[0] : ["<safe>"], decryptionError: !pass };
+    return { name: pass ? decipher.output.toString('utf8').split('\0')[0] : "<safe>", decryptionError: !pass };
+    // return decipher.output.toString('utf8').split('\0')[0];
   } else {
-    return safe.name;
+    return { name: safe.name };
   }
 }
+
+function decodeFolder(item, aesKey) {
+  const decipher = forge.cipher.createDecipher('AES-GCM', aesKey);
+  decipher.start({ iv: atob(item.iv), tag: atob(item.tag) });
+  decipher.update(forge.util.createBuffer(atob(item.data)));
+  const pass = decipher.finish();
+  if (!pass) {
+    console.log({ pass });
+  }
+  //   return { decipher.output.toString('utf8').split('\0'), pass };
+  return { cleartext: pass ? decipher.output.toString('utf8').split('\0') : ["<folder>"], decryptionError: !pass };
+
+}
+
 
 function encryptFolder(folder, aes_key) {
   const result = { items: [], folders: [] };
@@ -388,6 +404,7 @@ function decodeItem(item, aesKey) {
     item.cleartext = cleartext;
     if (error) {
       item.decryptionError = error;
+      item.version = -2;
     }
     return;
     //    return decodeItemGCM(item, aesKey);
@@ -418,13 +435,6 @@ function decodeItem(item, aesKey) {
   return;
 }
 
-function decodeFolder(item, aesKey) {
-  const decipher = forge.cipher.createDecipher('AES-GCM', aesKey);
-  decipher.start({ iv: atob(item.iv), tag: atob(item.tag) });
-  decipher.update(forge.util.createBuffer(atob(item.data)));
-  const pass = decipher.finish();
-  return decipher.output.toString('utf8').split('\0');
-}
 
 function encryptFolderName(cleartextName, aesKey) {
 

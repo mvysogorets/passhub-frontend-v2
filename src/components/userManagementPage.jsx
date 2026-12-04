@@ -161,6 +161,8 @@ export default function UserManagementPage(props) {
       >
 
       </UserPane>
+
+
       <GroupPane
         groups={groups}
         onAddGroup={() => setShowModal("GroupCreateModal")}
@@ -168,6 +170,7 @@ export default function UserManagementPage(props) {
       >
 
       </GroupPane>
+
       <GroupUsersModal
         show={showModal == "GroupUsersModal"}
         group={currentGroupRef.current}

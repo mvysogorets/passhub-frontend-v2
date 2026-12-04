@@ -34,7 +34,7 @@ function AddressItem(props) {
         >
           <use href="#geo-alt"></use>
         </svg>
-        {item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName)}
+        {itemName}
       </div>
       {props.searchMode && (
         <div className="search-path">

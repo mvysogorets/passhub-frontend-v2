@@ -34,7 +34,7 @@ function NoteItem(props) {
         >
           <use href="#i-note"></use>
         </svg>
-        {item?.decryptionError ? (<span style={{ color: "red" }}> {itemName} </span>) : (itemName)}
+        {itemName}
       </div>
       {props.searchMode && (
         <div className="search-path">

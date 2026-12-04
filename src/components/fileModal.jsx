@@ -25,6 +25,7 @@ import DownloadAndViewButtons from "./downloadAndViewButtons";
 // import PlanStorageLimitsReachedModal from "./planStorageLimitsReachedModal";
 
 import ItemModal from "./itemModal";
+import MessageModal from "./messageModal";
 // import ViewFile from "./viewFile";
 
 import progress from "../lib/progress";
@@ -100,6 +101,7 @@ function FileModal(props) {
   }
 
   const [errorMsg, setErrorMsg] = useState("");
+  const [decryptionErrorMsg, setDecryptionErrorMsg] = useState("");
   const [theFile, setFile] = useState(null);
   // const [page, setPage] = useState("");
   const [title, setTitle] = useState(props.args.item ? props.args.item.cleartext[0] : "");
@@ -189,7 +191,17 @@ function FileModal(props) {
         progress.unlock();
         const result = reply.data;
         if (result.status === "Ok") {
-          const { filename, buf, pass } = passhubCrypto.decryptFile(result, aesKey);
+          let decrypted;
+          try {
+            decrypted = passhubCrypto.decryptFile(result, aesKey);
+          } catch (err) {
+            console.log(err);
+          }
+          if (!decrypted?.pass) {
+            setDecryptionErrorMsg("File content decryption error");
+            return;
+          }
+          const { filename, buf } = decrypted;
           const mime = getMimeByExt(filename);
           const blob = new Blob([buf], { type: mime });
           callBack(blob, filename);
@@ -460,6 +472,14 @@ function FileModal(props) {
           )}
         </ItemModal>
       )}
+
+      <MessageModal
+        show={decryptionErrorMsg !== ""}
+        error
+        onClose={() => setDecryptionErrorMsg("")}
+      >
+        {decryptionErrorMsg}
+      </MessageModal>
 
     </React.Fragment>
   );

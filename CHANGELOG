@@ -1,10 +1,11 @@
-2026-12-1
+2026-12-04
+    No more attmpts to show contemt of the items decrypted with errors, instead a new modal which allows to delete the item
+
+2026-12-01
     remove *. from the password item record when a user clicks on a link in TablePane or in Password Modal
     show note item names in red if decrypt indicates errors
     show password item names in red if decrypt indicates errors
     show bank card item names in red if decrypt indicates errors
     show Address item names in red if decrypt indicates errors
     show File name in red if decrypt indicates errors
-    
-
 

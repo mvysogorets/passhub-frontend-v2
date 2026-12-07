@@ -1,5 +1,5 @@
 2026-12-04
-    No more attmpts to show contemt of the items decrypted with errors, instead a new modal which allows to delete the item
+    No more attmpts to show content of the items decrypted with errors, instead a new modal which allows to delete the item
 
 2026-12-01
     remove *. from the password item record when a user clicks on a link in TablePane or in Password Modal

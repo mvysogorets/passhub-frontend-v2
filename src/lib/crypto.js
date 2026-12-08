@@ -662,7 +662,7 @@ function moveFile(item, srcBinaryKey, dstBinaryKey) {
       keyCipher.finish();
   */
   const pItem = decodeItemGCM(item, srcBinaryKey);
-  const eItem = JSON.parse(encryptItem(pItem, dstBinaryKey, {}));
+  const eItem = JSON.parse(encryptItem(pItem.cleartext, dstBinaryKey, {}));
 
   eItem.file = Object.assign({}, { ...item.file });
   eItem.file.key = btoa(newFileKey);

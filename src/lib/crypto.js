@@ -379,6 +379,7 @@ function decodeItemGCM(item, aesKey) {
   const pass = decipher.finish();
   if (!pass) {
     console.log('pass', pass);
+    return { cleartext: ["<error>", "", "", "", ""], error: !pass };
   }
   return { cleartext: decipher.output.toString('utf8').split('\0'), error: !pass };
 }

@@ -13,7 +13,7 @@ import { parse as parseTld } from "tldts";
 
 import PasskeyGenerator from "./passkey-generator";
 import { b64ToAb, decodeItem, encryptAesKey, encryptItem } from "./crypto";
-import { decodeEncryptedPasskey, encodePasskeyCleartext, isDirectWritableSafe } from "./passkey";
+import { decodeEncryptedPasskey, encodePasskeyCleartext, hasExcludedPasskey, isDirectWritableSafe } from "./passkey";
 import { getUserData } from "./userData";
 import { advise } from "./search";
 import { getApiUrl, getVerifier } from "../lib/utils";
@@ -204,7 +204,7 @@ async function get(message, askExtension) {
             passkey,
             PasskeyGenerator.base64UrlToArrayBuffer(publicKey.challenge), // base64url -> bytes
             {
-                origin: message.options.origin,
+                origin: message.origin,
                 rpId: publicKey.rpId || rpId,
                 userVerification: publicKey.userVerification,
             }
@@ -247,24 +247,24 @@ const isIpHost = (host) => /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes
 const isLocalhost = (host) => host === "localhost" || host.endsWith(".localhost");
 
 // WebAuthn origin check: returns an error string, or null if the origin and the rpId are acceptable.
-// - options.origin must be a valid secure origin (https, or http for localhost/loopback only);
+// - message.origin must be a valid secure origin (https, or http for localhost/loopback only);
 // - it must match the origin of the page url reported by the extension;
 // - rpId (default: the origin host) must be the origin host or its registrable-domain suffix.
 function verifyPasskeyOrigin(message) {
     const options = message?.options;
     const publicKey = options?.publicKey;
-    if (!options || !publicKey || typeof options.origin !== "string") {
+    if (!options || !publicKey || typeof message.origin !== "string") {
         return "Passkey origin is missing";
     }
 
     let origin;
     try {
-        origin = new URL(options.origin);
+        origin = new URL(message.origin);
     } catch (e) {
         return "Passkey origin is invalid";
     }
     // must be a bare origin: no credentials, path, query or fragment
-    if (origin.origin !== options.origin.replace(/\/$/, "")) {
+    if (message.origin !== message.origin.replace(/\/$/, "")) {
         return "Passkey origin is invalid";
     }
     const host = origin.hostname.toLowerCase();
@@ -273,18 +273,6 @@ function verifyPasskeyOrigin(message) {
         (origin.protocol === "http:" && (isLocalhost(host) || host === "127.0.0.1" || host === "[::1]"));
     if (!secure) {
         return "Passkey origin is not secure";
-    }
-
-    if (message.url) {
-        let pageOrigin;
-        try {
-            pageOrigin = new URL(message.url).origin;
-        } catch (e) {
-            return "Passkey page url is invalid";
-        }
-        if (pageOrigin !== origin.origin) {
-            return "Passkey origin does not match the page url";
-        }
     }
 
     const rpId = (message.id === "passkey-create" ? publicKey.rp?.id : publicKey.rpId) ?? host;
@@ -335,6 +323,18 @@ async function passkeyRequest(message, askExtension) {
         //        console.log('got msg passkey-create', message);
 
         try {
+            // the site lists the credentials it already has for this user: do not create a second one
+            const publicKey = message.options.publicKey;
+            const rpId = publicKey.rp?.id ?? new URL(message.origin).hostname;
+            if (hasExcludedPasskey(getUserData().safes, rpId, publicKey.excludeCredentials ?? [])) {
+                return {
+                    id: "passkey-create-response",
+                    error: "A passkey for this account already exists in PassHub",
+                    errorName: "InvalidStateError",
+                    requestId: message.requestId,
+                };
+            }
+
             const location = await chooseLocation(askExtension);
             if (!location) {
                 return {
@@ -352,7 +352,7 @@ async function passkeyRequest(message, askExtension) {
                 passkeyItem.userDisplayName,
                 // passkeyItem.user.name,
                 "", //reserved for password in a combined record 
-                passkeyItem.url,
+                passkeyItem.origin,
                 JSON.stringify(passkeyItem.passkey)
             ];
 

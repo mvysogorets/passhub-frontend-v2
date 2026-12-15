@@ -11,16 +11,54 @@
 
 'use strict';
 
+// Supported COSE algorithm identifiers and their WebCrypto parameters
+const ALGORITHMS = {
+    [-7]: { // ES256
+        generate: { name: "ECDSA", namedCurve: "P-256" },
+        import: { name: "ECDSA", namedCurve: "P-256" },
+        sign: { name: "ECDSA", hash: "SHA-256" }
+    },
+    [-257]: { // RS256
+        generate: {
+            name: "RSASSA-PKCS1-v1_5",
+            modulusLength: 2048,
+            publicExponent: new Uint8Array([1, 0, 1]),
+            hash: "SHA-256"
+        },
+        import: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+        sign: { name: "RSASSA-PKCS1-v1_5" }
+    }
+};
+
+/**
+ * Pick the first supported algorithm; pubKeyCredParams is ordered by the site's preference
+ * @param {Array<{type: string, alg: number}>} [pubKeyCredParams]
+ * @returns {number} COSE algorithm identifier
+ */
+function selectAlgorithm(pubKeyCredParams) {
+    // WebAuthn: an empty list means ES256 or RS256
+    if (!pubKeyCredParams?.length) return -7;
+
+    const match = Array.from(pubKeyCredParams).find(
+        parameter => parameter.type === 'public-key' && Object.hasOwn(ALGORITHMS, parameter.alg)
+    );
+    if (!match) {
+        throw new DOMException("No supported passkey algorithm", "NotSupportedError");
+    }
+    return Number(match.alg);
+}
+
+// The algorithm of a stored passkey follows from the key type of its public JWK
+const algorithmOfJwk = jwk => jwk.kty === 'RSA' ? -257 : -7;
+
 /**
  * Generate a new key pair for the passkey
+ * @param {number} alg - COSE algorithm identifier
  * @returns {Promise<CryptoKeyPair>}
  */
-async function generateKeyPair() {
+async function generateKeyPair(alg) {
     return await window.crypto.subtle.generateKey(
-        {
-            name: "ECDSA",
-            namedCurve: "P-256"
-        },
+        ALGORITHMS[alg].generate,
         true,  // extractable
         ["sign", "verify"]
     );
@@ -36,7 +74,7 @@ async function exportKeyToJwk(key) {
 }
 
 /**
- * Serialize an EC private key as unencrypted PKCS#8 (DER), Base64URL encoded
+ * Serialize a private key as unencrypted PKCS#8 (DER), Base64URL encoded
  * @param {CryptoKey} privateKey - extractable private key
  * @returns {Promise<string>}
  */
@@ -47,13 +85,14 @@ async function serializePrivateKey(privateKey) {
 /**
  * Restore a signing key from the Base64URL PKCS#8 string
  * @param {string} serializedPrivateKey
+ * @param {number} alg - COSE algorithm identifier
  * @returns {Promise<CryptoKey>}
  */
-async function deserializePrivateKey(serializedPrivateKey) {
+async function deserializePrivateKey(serializedPrivateKey, alg) {
     return await window.crypto.subtle.importKey(
         "pkcs8",
         base64UrlToArrayBuffer(serializedPrivateKey),
-        { name: "ECDSA", namedCurve: "P-256" },
+        ALGORITHMS[alg].import,
         false,
         ["sign"]
     );
@@ -112,13 +151,26 @@ function base64UrlToArrayBuffer(base64string) {
 
 /**
  * Create a new Passkey
- * @param {string} siteName - Site name
- * @param {string} username - Username or email
- * @param {string} rpId - Relying Party ID (domain)
- * @param {string} userHandle - RP-provided user.id encoded as Base64URL
- * @returns {Promise<Object>} Passkey structure for storage
+ * @param {Object} message - "passkey-create" request
+ * @param {string} message.id - Message type, "passkey-create"
+ * @param {string} message.requestId - Request UUID
+//  * @param {string} message.url - URL of the requesting page
+ * @param {Object} message.options
+ * @param {string} message.origin - Origin of the requesting page
+ * @param {Object} message.options.publicKey - PublicKeyCredentialCreationOptions, binary fields as Base64 strings
+ * @param {string} message.options.publicKey.challenge - URL-safe alphabet, may be padded
+ * @param {{id: string, name: string}} message.options.publicKey.rp
+ * @param {{id: string, name: string, displayName: string}} message.options.publicKey.user - id is the user handle, may be padded
+ * @param {Array<{type: string, alg: number}>} message.options.publicKey.pubKeyCredParams - e.g. -7 (ES256), -257 (RS256)
+ * @param {Array<{type: string, id: string, transports?: string[]}>} message.options.publicKey.excludeCredentials
+ * @param {Object} message.options.publicKey.authenticatorSelection - requireResidentKey, residentKey, userVerification
+ * @param {string} message.options.publicKey.attestation - e.g. "none"
+ * @param {number} message.options.publicKey.timeout - Milliseconds
+ * @returns {Promise<Array>} [item for storage ({rpName, userDisplayName, url, passkey}), credential response for the site]
  */
 async function createPasskey(message) {
+
+    console.log('createPasskey', message);
 
     const publicKey = message.options.publicKey;
 
@@ -127,21 +179,12 @@ async function createPasskey(message) {
         throw new Error("Passkey user handle is required");
     }
 
-    const rpId = publicKey.rp?.id || message.url; // window.location.hostname;
+    const rpId = publicKey.rp?.id || message.origin; // window.location.hostname;
 
     const rpName = publicKey.rp?.name || rpId;
     const userDisplayName = publicKey.user?.displayName || '';
-    const url = message?.url;
 
-
-    // todo, not used at  the moment
-
-    const pubKeyCredParams = publicKey.pubKeyCredParams == null
-        ? null
-        : Array.from(publicKey.pubKeyCredParams, parameter => ({
-            type: parameter.type,
-            alg: parameter.alg
-        }));
+    const alg = selectAlgorithm(publicKey.pubKeyCredParams);
 
     // todo, not used at  the moment
 
@@ -152,7 +195,7 @@ async function createPasskey(message) {
     }));
 
     // Generate a key pair
-    const keyPair = await generateKeyPair();
+    const keyPair = await generateKeyPair(alg);
 
     // Public key as JWK, private key as plain PKCS#8 (the passkey item itself is encrypted by PassHub)
     const publicKeyJwk = await exportKeyToJwk(keyPair.publicKey);
@@ -177,7 +220,7 @@ async function createPasskey(message) {
     //    return 4;
 
 
-    const passkeyCreateResponce = await createPasskeyCreateResponse(passkeyData, message.options);
+    const passkeyCreateResponce = await createPasskeyCreateResponse(passkeyData, message);
 
 
     /*
@@ -191,10 +234,12 @@ async function createPasskey(message) {
     ];
 */
 
+    const origin = message?.origin;
+
     return [{
         rpName,
         userDisplayName,
-        url,
+        origin,
         passkey: passkeyData
     }, passkeyCreateResponce];
 }
@@ -205,10 +250,14 @@ async function createPasskey(message) {
  * Use an existing passkey for authentication
  * @param {Object} passkey - Passkey structure from PassHub; passkey.counter is the (already incremented and saved) sign counter to use
  * @param {ArrayBuffer} challenge - Challenge from the server
+ * @param {options} object of type {origin: message.origin,  rpId: publicKey.rpId || rpId, userVerification: publicKey.userVerification,} 
+ * 
  * @returns {Promise<Object>} Assertion to send to the server
  */
 async function usePasskey(passkey, challenge, options = {}) {
-    const privateKey = await deserializePrivateKey(passkey.privateKey);
+    const publicKeyJwk = JSON.parse(passkey.publicKey);
+    const alg = algorithmOfJwk(publicKeyJwk);
+    const privateKey = await deserializePrivateKey(passkey.privateKey, alg);
 
     // rpId may have been stored as a full URL (create without rp.id); the hash must use the bare host
     let rpIdForHash = options.rpId || passkey.rpId;
@@ -240,7 +289,7 @@ async function usePasskey(passkey, challenge, options = {}) {
     const clientData = {
         type: 'webauthn.get',
         challenge: arrayBufferToBase64Url(challenge).replace(/=+$/, ''), // unpadded base64url
-        origin: options.origin || window.location.origin,
+        origin: options.origin || '', // window.location.origin, //????????
         crossOrigin: false
     };
     const clientDataJSON = new TextEncoder().encode(JSON.stringify(clientData));
@@ -254,22 +303,19 @@ async function usePasskey(passkey, challenge, options = {}) {
 
     // Sign
     const signature = await crypto.subtle.sign(
-        {
-            name: "ECDSA",
-            hash: { name: "SHA-256" }
-        },
+        ALGORITHMS[alg].sign,
         privateKey,
         dataToSign
     );
     const verificationKey = await crypto.subtle.importKey(
         'jwk',
-        JSON.parse(passkey.publicKey),
-        { name: 'ECDSA', namedCurve: 'P-256' },
+        publicKeyJwk,
+        ALGORITHMS[alg].import,
         false,
         ['verify']
     );
     const signatureSelfVerified = await crypto.subtle.verify(
-        { name: 'ECDSA', hash: { name: 'SHA-256' } },
+        ALGORITHMS[alg].sign,
         verificationKey,
         signature,
         dataToSign
@@ -277,7 +323,8 @@ async function usePasskey(passkey, challenge, options = {}) {
     if (!signatureSelfVerified) {
         throw new Error('Passkey signature self-verification failed');
     }
-    const derSignature = ecdsaSignatureToDer(signature);
+    // WebAuthn wants ECDSA signatures DER encoded; RSA signatures are used as they are
+    const encodedSignature = alg === -7 ? ecdsaSignatureToDer(signature) : signature;
     const userHandleLength = passkey.userHandle
         ? base64UrlToArrayBuffer(passkey.userHandle).byteLength
         : 0;
@@ -300,15 +347,15 @@ async function usePasskey(passkey, challenge, options = {}) {
         userHandleLength,
         authenticatorDataLength: authenticatorData.byteLength,
         signatureSelfVerified,
-        signatureFormat: new Uint8Array(derSignature)[0] === 0x30 ? 'DER' : 'unknown',
-        signatureLength: derSignature.byteLength
+        alg,
+        signatureLength: encodedSignature.byteLength
     });
 
     return {
         credentialId: passkey.credentialId,
         authenticatorData: arrayBufferToBase64Url(authenticatorData),
         clientDataJSON: arrayBufferToBase64Url(clientDataJSON),
-        signature: arrayBufferToBase64Url(derSignature),
+        signature: arrayBufferToBase64Url(encodedSignature),
         userHandle: passkey.userHandle
     };
 }
@@ -335,9 +382,10 @@ function ecdsaSignatureToDer(signature) {
     ]).buffer;
 }
 
-async function createPasskeyCreateResponse(passkey, options) {
+async function createPasskeyCreateResponse(passkey, message) {
     // Create authenticatorData for attestation
 
+    const options = message.options;
     // Counter (4 bytes, big-endian)
     const counter = new Uint8Array(4);
 
@@ -382,7 +430,7 @@ async function createPasskeyCreateResponse(passkey, options) {
     const clientData = {
         type: 'webauthn.create',
         challenge: options.publicKey.challenge,
-        origin: options.origin,
+        origin: message.origin,
         crossOrigin: false
     };
     const clientDataJSON = new TextEncoder().encode(JSON.stringify(clientData));
@@ -406,111 +454,31 @@ async function createPasskeyCreateResponse(passkey, options) {
     */
 }
 
-
 /**
- * Create a WebAuthn PublicKeyCredential for registration on an external site
- * @param {Object} passkey - Passkey from PassHub
- * @param {Object} options - PublicKeyCredentialCreationOptions from the site
- * @param {Function} decryptFn - Decryption function
- * @returns {Promise<Object>} Credential response for the site
- */
-
-
-
-async function createCredentialForSite(passkey, options, decryptFn) {
-    // Create authenticatorData for attestation
-    const rpIdHash = await crypto.subtle.digest(
-        'SHA-256',
-        new TextEncoder().encode(passkey.rpId)
-    );
-
-    // Flags: UP (0x01) + UV (0x04) + AT (0x40) = 0x45
-    const flags = new Uint8Array([0x45]);
-
-    // Counter (4 bytes, big-endian)
-    const counter = new Uint8Array(4);
-
-    // AAGUID (16 zeros for software authenticator)
-    const aaguid = new Uint8Array(16);
-
-    // Credential ID length (2 bytes)
-    const credIdBytes = base64UrlToArrayBuffer(passkey.credentialId);
-    const credIdLength = new Uint8Array(2);
-    new DataView(credIdLength.buffer).setUint16(0, credIdBytes.byteLength, false);
-
-    // Public key (COSE format)
-    const publicKeyJwk = JSON.parse(passkey.publicKey);
-    const coseKey = jwkToCose(publicKeyJwk);
-
-    // Assemble attestedCredentialData
-    const attestedCredentialData = new Uint8Array([
-        ...aaguid,
-        ...credIdLength,
-        ...new Uint8Array(credIdBytes),
-        ...coseKey
-    ]);
-
-    // Assemble the full authenticatorData
-    const authenticatorData = new Uint8Array([
-        ...new Uint8Array(rpIdHash),
-        ...flags,
-        ...counter,
-        ...attestedCredentialData
-    ]);
-
-    // Create clientDataJSON
-    const clientData = {
-        type: 'webauthn.create',
-        challenge: options.challenge,
-        origin: options.origin,
-        crossOrigin: false
-    };
-    const clientDataJSON = new TextEncoder().encode(JSON.stringify(clientData));
-
-    return {
-        id: passkey.credentialId,
-        rawId: passkey.credentialId,
-        response: {
-            attestationObject: createAttestationObject(authenticatorData),
-            clientDataJSON: arrayBufferToBase64Url(clientDataJSON)
-        },
-        type: 'public-key'
-    };
-    /*
-    return {
-        credentialId: passkey.credentialId,
-        attestationObject: createAttestationObject(authenticatorData),
-        clientDataJSON: arrayBufferToBase64Url(clientDataJSON)
-    };
-*/
-}
-
-/**
- * Convert JWK to COSE format for ES256
- * COSE_Key format (RFC 8152)
+ * Convert JWK to COSE format for ES256 or RS256
+ * COSE_Key format (RFC 8152, RFC 8230)
  * @param {Object} jwk
  * @returns {Uint8Array}
  */
 function jwkToCose(jwk) {
-    // COSE Key Parameters for ES256 (ECDSA P-256 + SHA-256)
+    const alg = algorithmOfJwk(jwk);
     const coseKey = new Map();
+    const bytes = value => new Uint8Array(base64UrlToArrayBuffer(value));
 
-    // Key type: EC2 (Elliptic Curve Keys w/ x- and y-coordinate pair)
-    coseKey.set(1, 2);
+    // Key type: RSA (3) or EC2 (2)
+    coseKey.set(1, alg === -257 ? 3 : 2);
 
-    // Algorithm: ES256 (-7)
-    coseKey.set(3, -7);
+    // Algorithm
+    coseKey.set(3, alg);
 
-    // Curve: P-256 (1)
-    coseKey.set(-1, 1);
-
-    // x-coordinate
-    const x = base64UrlToArrayBuffer(jwk.x);
-    coseKey.set(-2, new Uint8Array(x));
-
-    // y-coordinate
-    const y = base64UrlToArrayBuffer(jwk.y);
-    coseKey.set(-3, new Uint8Array(y));
+    if (alg === -257) {
+        coseKey.set(-1, bytes(jwk.n)); // modulus
+        coseKey.set(-2, bytes(jwk.e)); // public exponent
+    } else {
+        coseKey.set(-1, 1); // curve: P-256
+        coseKey.set(-2, bytes(jwk.x));
+        coseKey.set(-3, bytes(jwk.y));
+    }
 
     // Encode as CBOR
     return cborEncodeMap(coseKey);
@@ -540,33 +508,31 @@ function cborEncodeMap(map) {
 }
 
 /**
+ * CBOR initial byte(s): major type and argument (value or length) up to 65535
+ * @param {number} majorType
+ * @param {number} argument
+ * @returns {Array<number>}
+ */
+function cborHead(majorType, argument) {
+    const type = majorType << 5;
+    if (argument < 24) return [type | argument];
+    if (argument < 0x100) return [type | 24, argument];
+    if (argument < 0x10000) return [type | 25, argument >> 8, argument & 0xff];
+    throw new Error("CBOR value is too large");
+}
+
+/**
  * CBOR encode value
  * @param {*} value
  * @returns {Array<number>}
  */
 function cborEncodeValue(value) {
     if (typeof value === 'number') {
-        if (value >= 0 && value <= 23) {
-            return [value];
-        } else if (value < 0 && value >= -24) {
-            return [0x20 + (-1 - value)];
-        } else if (value >= 0 && value <= 255) {
-            return [0x18, value];
-        } else if (value < 0 && value >= -256) {
-            return [0x38, -1 - value];
-        }
-    } else if (value instanceof Uint8Array) {
+        return value >= 0 ? cborHead(0, value) : cborHead(1, -1 - value);
+    }
+    if (value instanceof Uint8Array) {
         // Byte string
-        const length = value.length;
-        // const result = [0x40 + length];
-        // result.push(...Array.from(value));
-        // return result;
-        const result = length < 24
-            ? [0x40 + length]
-            : [0x58, length];
-
-        result.push(...Array.from(value));
-        return result;
+        return [...cborHead(2, value.length), ...value];
     }
     return [0xf6]; // null
 }
@@ -620,15 +586,9 @@ function cborEncodeAttestationObject(map) {
     items.push(...Array.from(new TextEncoder().encode('authData')));
 
     const authData = map.get('authData');
-    // Byte string with length
-    if (authData.length < 24) {
-        items.push(0x40 + authData.length);
-    } else {
-        items.push(0x58, authData.length);
-    }
-    items.push(...Array.from(authData));
+    items.push(...cborEncodeValue(authData));
 
     return new Uint8Array(items);
 }
 
-export default { usePasskey, createPasskey, base64UrlToArrayBuffer, createCredentialForSite };
+export default { usePasskey, createPasskey, base64UrlToArrayBuffer /*, createCredentialForSite */ };

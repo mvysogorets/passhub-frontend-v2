@@ -188,9 +188,12 @@ async function get(message, askExtension) {
     //    console.log('foundKeys', found);
     //    console.log('rpId', rpId);
 
-    if (!found || found.length === 0) {
-        return { id: "passkey-get-response", error: "No matching passkey", errorName: "NotAllowedError" };
-    }
+    /*
+    
+        if (!found || found.length === 0) {
+            return { id: "passkey-get-response", error: "No matching passkey", errorName: "NotAllowedError" };
+        }
+    */
 
     try {
         const chosen = await chooseFound(found, rpId, askExtension);

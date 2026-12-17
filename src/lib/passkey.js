@@ -19,7 +19,7 @@ function encodePasskeyCleartext(displayFields, passkey) {
     const a = (displayFields || []).slice(0, PASSKEY_PAYLOAD_INDEX);
     const b = JSON.stringify({ type: "passkey", passkey });
     const result = [...a, b];
-    console.log(result)
+    // console.log(result)
     return result;
 
   } catch (e) {

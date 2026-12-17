@@ -170,7 +170,7 @@ function base64UrlToArrayBuffer(base64string) {
  */
 async function createPasskey(message) {
 
-    console.log('createPasskey', message);
+    // console.log('createPasskey', message);
 
     const publicKey = message.options.publicKey;
 

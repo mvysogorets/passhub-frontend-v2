@@ -220,29 +220,24 @@ async function get(message, askExtension) {
     }
 }
 
+// Throws if the item was not saved: the site must not get a credential PassHub does not have.
 async function savePasskey(safe, encryptedPasskeyItem, folder = 0) {
-    try {
-        const response = await axios.post(`${getApiUrl()}items.php`, {
-            verifier: getVerifier(),
-            vault: safe.id,
-            folder,
-            encrypted_data: encryptedPasskeyItem,
-        });
-        const result = response.data;
+    const response = await axios.post(`${getApiUrl()}items.php`, {
+        verifier: getVerifier(),
+        vault: safe.id,
+        folder,
+        encrypted_data: encryptedPasskeyItem,
+    });
+    const result = response.data;
 
-        if (result.status === "login") {
-            props.onError("PassHub session expired");
-            window.location.href = "expired.php";
-            return;
-        }
-        if (result.status !== "Ok") {
-            throw new Error(result.status || "Passkey could not be saved");
-        }
-        return result;
-
-    } catch (e) {
-        console.log('79 error ', e)
+    if (result?.status === "login") {
+        window.location.href = "expired.php";
+        throw new Error("PassHub session expired");
     }
+    if (result?.status !== "Ok") {
+        throw new Error(/*result?.status || */"Passkey could not be saved");
+    }
+    return result;
 }
 
 
@@ -367,40 +362,37 @@ async function passkeyRequest(message, askExtension) {
             const a = await savePasskey(safe, encryptedPasskeyItem, location.folder);
             //        const response = await createCredentialForSite(newPasskey, options);
 
-            if (a && a.status === "Ok") {
-                // mirror the saved item locally, in the same shape as decoded server items
-                const newItem = {
-                    ...JSON.parse(encryptedPasskeyItem),
-                    _id: a.firstID,
-                    folder: location.folder || 0,
-                    cleartext,
-                    lastModified: new Date().toISOString(),
-                };
+            // mirror the saved item locally, in the same shape as decoded server items
+            const newItem = {
+                ...JSON.parse(encryptedPasskeyItem),
+                _id: a.firstID,
+                folder: location.folder || 0,
+                cleartext,
+                lastModified: new Date().toISOString(),
+            };
 
-                safe.rawItems = safe.rawItems || [];
-                safe.rawItems.push(newItem);
+            safe.rawItems = safe.rawItems || [];
+            safe.rawItems.push(newItem);
 
-                const folderId = location.folder;
-                if (!folderId || folderId == "0") {
-                    newItem.path = safe.path;
-                    safe.items = safe.items || [];
-                    safe.items.push(newItem);
-                    safe.items.sort((x, y) =>
-                        x.cleartext[0].toLowerCase().localeCompare(y.cleartext[0].toLowerCase())
-                    );
-                } else {
-                    const folder = (safe.rawFolders || []).find(f => String(f._id) === String(folderId));
-                    if (folder) {
-                        newItem.path = folder.path;
-                        folder.items = folder.items || [];
-                        folder.items.push(newItem);
-                    }
+            const folderId = location.folder;
+            if (!folderId || folderId == "0") {
+                newItem.path = safe.path;
+                safe.items = safe.items || [];
+                safe.items.push(newItem);
+                safe.items.sort((x, y) =>
+                    x.cleartext[0].toLowerCase().localeCompare(y.cleartext[0].toLowerCase())
+                );
+            } else {
+                const folder = (safe.rawFolders || []).find(f => String(f._id) === String(folderId));
+                if (folder) {
+                    newItem.path = folder.path;
+                    folder.items = folder.items || [];
+                    folder.items.push(newItem);
                 }
-                // let the UI (Root) re-render the table pane if it shows this location
-                const locationId = folderId && folderId != "0" ? folderId : safe.id;
-                passkeyAddedListeners.forEach(cb => cb(locationId));
             }
-
+            // let the UI (Root) re-render the table pane if it shows this location
+            const locationId = folderId && folderId != "0" ? folderId : safe.id;
+            passkeyAddedListeners.forEach(cb => cb(locationId));
 
             //            console.log('98 a ', a);
             return { id: "passkey-create-response", response, requestId: message.requestId };

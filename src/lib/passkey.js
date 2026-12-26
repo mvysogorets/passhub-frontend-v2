@@ -10,12 +10,6 @@ function normalizeCredentialId(value) {
 function encodePasskeyCleartext(displayFields, passkey) {
 
   try {
-    /*    
-        const result = [
-          ...(displayFields || []).slice(0, PASSKEY_PAYLOAD_INDEX),
-          JSON.stringify({ type: "passkey", passkey }),
-        ];
-    */
     const a = (displayFields || []).slice(0, PASSKEY_PAYLOAD_INDEX);
     const b = JSON.stringify({ type: "passkey", passkey });
     const result = [...a, b];
@@ -27,12 +21,6 @@ function encodePasskeyCleartext(displayFields, passkey) {
     return "error 21";
   }
 
-  /*
-    return [
-      ...(displayFields || []).slice(0, PASSKEY_PAYLOAD_INDEX),
-      JSON.stringify({ type: "passkey", passkey }),
-    ];
-    */
 }
 
 function decodeEncryptedPasskey(item) {
@@ -48,18 +36,6 @@ function decodeEncryptedPasskey(item) {
 
   return null;
 }
-
-/*
-
-function hydratePasskeyItem(item) {
-  const passkey = decodeEncryptedPasskey(item);
-  if (!passkey) return item;
-
-  item.type = "passkey";
-  item.passkey = passkey;
-  return item;
-}
-*/
 
 function isDirectWritableSafe(safe) {
   return Boolean(
@@ -106,7 +82,6 @@ export {
   encodePasskeyCleartext,
   decodeEncryptedPasskey,
   hasExcludedPasskey,
-  //  hydratePasskeyItem,
   isDirectWritableSafe,
   normalizeCredentialId,
 };

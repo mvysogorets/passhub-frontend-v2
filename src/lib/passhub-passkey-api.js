@@ -118,7 +118,8 @@ async function readItem(safe, entryId) {
 // Reread the passkey item from the server, increase its counter by one and save it back
 // (compare-and-swap on the item revision, retried if the item changed meanwhile).
 // Returns the passkey with the saved counter: the value to be used in this authentication.
-async function incrementPasskeyCounter(entryId) {
+// needsPrfSecret: a passkey saved before PRF support gets its PRF secret in the same save.
+async function incrementPasskeyCounter(entryId, needsPrfSecret = false) {
     const hit = findItem(entryId); // locates the safe (and its key) only, no item data is trusted
     if (!hit) throw new Error("Passkey not found");
     const { safe, item: localItem } = hit;
@@ -128,6 +129,9 @@ async function incrementPasskeyCounter(entryId) {
     if (!passkey) throw new Error("Passkey not found");
 
     const updatedPasskey = { ...passkey, counter: (Number(passkey.counter) || 0) + 1 };
+    if (needsPrfSecret && !updatedPasskey.prfSecret) {
+        updatedPasskey.prfSecret = PasskeyGenerator.generatePrfSecret();
+    }
     const cleartext = (item.cleartext || []).slice(0, 6);
     cleartext[PASSKEY_PAYLOAD_INDEX] = JSON.stringify(updatedPasskey);
 
@@ -181,42 +185,35 @@ async function incrementPasskeyCounter(entryId) {
     throw new Error("Passkey counter could not be saved (conflict)");
 }
 
+// DOMException names the page may see; anything else is reported as NotAllowedError
+const WEBAUTHN_ERROR_NAMES = new Set(["NotAllowedError", "NotSupportedError", "SyntaxError", "InvalidStateError", "SecurityError"]);
+
 async function get(message, askExtension) {
-    const result = await advise(message);
-    //    console.log('53 result', result);
-    const { rpId, found } = result;
-    //    console.log('foundKeys', found);
-    //    console.log('rpId', rpId);
-
-    /*
-    
-        if (!found || found.length === 0) {
-            return { id: "passkey-get-response", error: "No matching passkey", errorName: "NotAllowedError" };
-        }
-    */
-
     try {
+        const publicKey = message.options.publicKey;
+        PasskeyGenerator.validatePrfRequest(publicKey); // before any UI, as a browser would
+
+        const result = await advise(message);
+        const { rpId, found } = result;
+
         const chosen = await chooseFound(found, rpId, askExtension);
         if (chosen === null) {
             return { id: "passkey-get-response", error: "Passkey selection cancelled", errorName: "NotAllowedError" };
         }
         // the counter must be stored before the assertion is made
-        const { passkey } = await incrementPasskeyCounter(found[chosen].item._id);
-        const publicKey = message.options.publicKey;
-        const assertion = await PasskeyGenerator.usePasskey(
-            passkey,
-            PasskeyGenerator.base64UrlToArrayBuffer(publicKey.challenge), // base64url -> bytes
-            {
-                origin: message.origin,
-                rpId: publicKey.rpId || rpId,
-                userVerification: publicKey.userVerification,
-            }
+        const { passkey } = await incrementPasskeyCounter(
+            found[chosen].item._id,
+            PasskeyGenerator.isPrfRequested(publicKey)
         );
+        // const publicKey = message.options.publicKey;
+
+        const assertion = await PasskeyGenerator.getAssertion(message, passkey);
+
         // all binary fields are base64url strings
         return { id: "passkey-get-response", assertion };
     } catch (e) {
-        //        console.log('error in get ', e);
-        return { id: "passkey-get-response", error: String(e?.message || e), errorName: "NotAllowedError" };
+        const errorName = WEBAUTHN_ERROR_NAMES.has(e?.name) ? e.name : "NotAllowedError";
+        return { id: "passkey-get-response", error: String(e?.message || e), errorName };
     }
 }
 
@@ -306,7 +303,6 @@ async function passkeyRequest(message, askExtension) {
     if (message.id == 'passkey-create' || message.id == 'passkey-get') {
         const originError = verifyPasskeyOrigin(message);
         if (originError) {
-            //            console.log('passkey origin rejected:', originError, message);
             return {
                 id: message.id + "-response",
                 error: originError,
@@ -317,8 +313,6 @@ async function passkeyRequest(message, askExtension) {
     }
 
     if (message.id == 'passkey-create') {
-
-        //        console.log('got msg passkey-create', message);
 
         try {
             // the site lists the credentials it already has for this user: do not create a second one
@@ -360,7 +354,6 @@ async function passkeyRequest(message, askExtension) {
             const encryptedPasskeyItem = encryptItem(cleartext, aesKey, { version: 6 });
 
             const a = await savePasskey(safe, encryptedPasskeyItem, location.folder);
-            //        const response = await createCredentialForSite(newPasskey, options);
 
             // mirror the saved item locally, in the same shape as decoded server items
             const newItem = {
@@ -394,10 +387,8 @@ async function passkeyRequest(message, askExtension) {
             const locationId = folderId && folderId != "0" ? folderId : safe.id;
             passkeyAddedListeners.forEach(cb => cb(locationId));
 
-            //            console.log('98 a ', a);
             return { id: "passkey-create-response", response, requestId: message.requestId };
         } catch (e) {
-            //            console.log('error 108 ', e);
             return {
                 id: "passkey-create-response",
                 error: e?.message || "Passkey creation failed",
@@ -407,14 +398,11 @@ async function passkeyRequest(message, askExtension) {
         }
     }
     if (message.id == 'passkey-get') {
-        //        console.log('got msg passkey-create', message);
 
         // requestId lets the extension deliver the answer to the page that asked
         const reply = await get(message, askExtension);
         return { ...reply, requestId: message.requestId };
     }
 }
-
-// console.log('Extension bridge listener registered');
 
 export { passkeyRequest, onPasskeyAdded };

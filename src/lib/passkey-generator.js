@@ -107,17 +107,20 @@ function generateRandomBytes(length) {
     return window.crypto.getRandomValues(new Uint8Array(length));
 }
 
+/*
 function arrayBufferToBase64Url_X(buffer) {
     return arrayBufferToBase64Url(buffer)
         .replace(/\+/g, '-')
         .replace(/\//g, '_')
         .replace(/=+$/, '');
 }
-
+*/
 function arrayBufferToBase64Url(arrayBuffer) {
 
     const uint8Array = new Uint8Array(arrayBuffer);
-    return uint8Array.toBase64({ alphabet: "base64url" });
+    return uint8Array.toBase64({ alphabet: "base64url", omitPadding: true });
+
+
 
     /*    
     let binary = '';
@@ -128,10 +131,9 @@ function arrayBufferToBase64Url(arrayBuffer) {
 */
 }
 
-
 function base64UrlToArrayBuffer(base64string) {
 
-    return Uint8Array.fromBase64(base64string, { alphabet: "base64url" })
+    return Uint8Array.fromBase64(base64string, { alphabet: "base64url" }).buffer;
     /*
     
         // Restore padding.
@@ -146,6 +148,91 @@ function base64UrlToArrayBuffer(base64string) {
         }
         return bytes.buffer;
     */
+}
+
+/*
+ * WebAuthn PRF extension (https://w3c.github.io/webauthn/#prf-extension)
+ *
+ * Each passkey has its own random 32-byte secret, passkey.prfSecret (the CTAP2 hmac-secret "CredRandom").
+ * PassHub acts as client and authenticator at once, so both steps are done here:
+ *   client:        salt   = SHA-256("WebAuthn PRF" || 0x00 || input)
+ *   authenticator: output = HMAC-SHA-256(prfSecret, salt)
+ * PassHub always reports the user as verified, so a single secret is enough (no separate UV/non-UV secrets).
+ * Inputs and outputs travel as base64url strings; the extension converts them to ArrayBuffers for the site.
+ */
+const PRF_SECRET_LENGTH = 32;
+const PRF_SALT_PREFIX = new TextEncoder().encode("WebAuthn PRF\x00");
+
+function generatePrfSecret() {
+    return arrayBufferToBase64Url(generateRandomBytes(PRF_SECRET_LENGTH));
+}
+
+async function evaluatePrf(hmacKey, inputBase64Url) {
+    const input = new Uint8Array(base64UrlToArrayBuffer(inputBase64Url));
+    const salt = await crypto.subtle.digest("SHA-256", new Uint8Array([...PRF_SALT_PREFIX, ...input]));
+    return arrayBufferToBase64Url(await crypto.subtle.sign("HMAC", hmacKey, salt));
+}
+
+/**
+ * @param {string} prfSecret - base64url
+ * @param {{first: string, second?: string}} values - base64url PRF inputs
+ * @returns {Promise<{first: string, second?: string}>} base64url PRF outputs
+ */
+async function evaluatePrfValues(prfSecret, values) {
+    const hmacKey = await crypto.subtle.importKey(
+        "raw",
+        base64UrlToArrayBuffer(prfSecret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"]
+    );
+    const results = { first: await evaluatePrf(hmacKey, values.first) };
+    if (values.second != null) {
+        results.second = await evaluatePrf(hmacKey, values.second);
+    }
+    return results;
+}
+
+const isPrfValues = values => typeof values?.first === "string";
+
+/**
+ * Checks the prf input of a "passkey-get" request, as the WebAuthn client has to.
+ * @param {Object} publicKey - serialized PublicKeyCredentialRequestOptions
+ * @throws {DOMException} NotSupportedError or SyntaxError
+ */
+function validatePrfRequest(publicKey) {
+    const evalByCredential = publicKey.extensions?.prf?.evalByCredential;
+    if (!evalByCredential || Object.keys(evalByCredential).length === 0) return;
+
+    const allowed = new Set((publicKey.allowCredentials || []).map(c => normalizeBase64Url(c.id)));
+    if (allowed.size === 0) {
+        throw new DOMException("prf.evalByCredential requires allowCredentials", "NotSupportedError");
+    }
+    for (const id of Object.keys(evalByCredential)) {
+        if (!/^[A-Za-z0-9_-]+$/.test(id) || !allowed.has(id)) {
+            throw new DOMException("prf.evalByCredential key is not in allowCredentials", "SyntaxError");
+        }
+    }
+}
+
+/**
+ * The PRF inputs that apply to this credential, or null.
+ * @param {Object} prfInput - extensions.prf of the request
+ * @param {string} credentialId - base64url
+ */
+function selectPrfValues(prfInput, credentialId) {
+    const byCredential = prfInput?.evalByCredential?.[normalizeBase64Url(credentialId)];
+    if (isPrfValues(byCredential)) return byCredential;
+    return isPrfValues(prfInput?.eval) ? prfInput.eval : null;
+}
+
+const isPrfRequested = publicKey => Boolean(publicKey?.extensions?.prf);
+
+function normalizeBase64Url(base64) {
+    return String(base64 || '')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
 }
 
 
@@ -214,25 +301,15 @@ async function createPasskey(message) {
         publicKey: JSON.stringify(publicKeyJwk),
         userHandle: userHandle,
         rpId: rpId,
-        counter: 0
+        counter: 0,
+        // every new passkey can serve the PRF extension, also when the site asks for it only later
+        prfSecret: generatePrfSecret()
     };
 
     //    return 4;
 
 
     const passkeyCreateResponce = await createPasskeyCreateResponse(passkeyData, message);
-
-
-    /*
-    // Form the cleartext data
-    const cleartext = [
-        rpName,
-        rpName,
-        userDisplayName,
-        rpId,
-        `Passkey created on ${new Date().toLocaleDateString()}`
-    ];
-*/
 
     const origin = message?.origin;
 
@@ -244,6 +321,31 @@ async function createPasskey(message) {
     }, passkeyCreateResponce];
 }
 
+
+async function getAssertion(message, passkey) {
+    const publicKey = message.options.publicKey;
+
+    const challengeBase64url = normalizeBase64Url(publicKey.challenge);
+    const challenge = base64UrlToArrayBuffer(challengeBase64url);
+    const assertion = await usePasskey(passkey, challenge,
+        {
+            origin: message.origin,
+            rpId: publicKey.rpId, // falls back to passkey.rpId
+            userVerification: publicKey.userVerification,
+        }
+    );
+
+    if (isPrfRequested(publicKey)) {
+        if (!passkey.prfSecret) {
+            throw new Error("Passkey has no PRF secret");
+        }
+        const values = selectPrfValues(publicKey.extensions.prf, passkey.credentialId);
+        assertion.clientExtensionResults = {
+            prf: values ? { results: await evaluatePrfValues(passkey.prfSecret, values) } : {}
+        };
+    }
+    return assertion;
+}
 
 
 /**
@@ -286,6 +388,8 @@ async function usePasskey(passkey, challenge, options = {}) {
     ]);
 
     // Create clientDataJSON
+
+    //const normalizedChallenge = normalizeBase64Url(challenge);
     const clientData = {
         type: 'webauthn.get',
         challenge: arrayBufferToBase64Url(challenge).replace(/=+$/, ''), // unpadded base64url
@@ -329,27 +433,6 @@ async function usePasskey(passkey, challenge, options = {}) {
         ? base64UrlToArrayBuffer(passkey.userHandle).byteLength
         : 0;
 
-    console.info('[PassHub WebAuthn] assertion diagnostics', {
-        rpId: passkey.rpId,
-        requestedRpId: options.rpId || passkey.rpId,
-        rpIdMatches: !options.rpId || options.rpId === passkey.rpId,
-        origin: clientData.origin,
-        crossOrigin: clientData.crossOrigin,
-        requestedUserVerification: options.userVerification || 'preferred',
-        uvPolicy: 'authenticated PassHub session; no per-operation step-up',
-        flags: `0x${flags[0].toString(16).padStart(2, '0')}`,
-        userPresent: Boolean(flags[0] & 0x01),
-        userVerified: Boolean(flags[0] & 0x04),
-        backupEligible: Boolean(flags[0] & 0x08),
-        backupState: Boolean(flags[0] & 0x10),
-        signCount: passkey.counter,
-        credentialId: passkey.credentialId,
-        userHandleLength,
-        authenticatorDataLength: authenticatorData.byteLength,
-        signatureSelfVerified,
-        alg,
-        signatureLength: encodedSignature.byteLength
-    });
 
     return {
         credentialId: passkey.credentialId,
@@ -425,17 +508,19 @@ async function createPasskeyCreateResponse(passkey, message) {
         ...counter,
         ...attestedCredentialData
     ]);
-    // console.log('441 options ', options);
     // Create clientDataJSON
+
+    const normalizedChallenge = normalizeBase64Url(options.publicKey.challenge); // till extension version 2.1.2
     const clientData = {
         type: 'webauthn.create',
-        challenge: options.publicKey.challenge,
+        //        challenge: options.publicKey.challenge,
+        challenge: normalizedChallenge,
         origin: message.origin,
         crossOrigin: false
     };
     const clientDataJSON = new TextEncoder().encode(JSON.stringify(clientData));
 
-    return {
+    const result = {
         id: passkey.credentialId,
         rawId: passkey.credentialId,
         response: {
@@ -444,14 +529,17 @@ async function createPasskeyCreateResponse(passkey, message) {
         },
         type: 'public-key'
     };
-    /*
-    
-        return {
-            credentialId: passkey.credentialId,
-            attestationObject: createAttestationObject(authenticatorData),
-            clientDataJSON: arrayBufferToBase64Url(clientDataJSON)
-        };
-    */
+
+    // PRF at registration: report support and, if the site already sent inputs, evaluate them
+    if (isPrfRequested(options.publicKey)) {
+        const prf = { enabled: true };
+        const values = options.publicKey.extensions.prf.eval;
+        if (isPrfValues(values)) {
+            prf.results = await evaluatePrfValues(passkey.prfSecret, values);
+        }
+        result.clientExtensionResults = { prf };
+    }
+    return result;
 }
 
 /**
@@ -591,4 +679,4 @@ function cborEncodeAttestationObject(map) {
     return new Uint8Array(items);
 }
 
-export default { usePasskey, createPasskey, base64UrlToArrayBuffer /*, createCredentialForSite */ };
+export default { createPasskey, getAssertion, generatePrfSecret, isPrfRequested, validatePrfRequest };

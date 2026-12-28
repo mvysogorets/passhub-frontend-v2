@@ -13,7 +13,7 @@ import { parse as parseTld } from "tldts";
 
 import PasskeyGenerator from "./passkey-generator";
 import { b64ToAb, decodeItem, encryptAesKey, encryptItem } from "./crypto";
-import { decodeEncryptedPasskey, encodePasskeyCleartext, isDirectWritableSafe } from "./passkey";
+import { decodeEncryptedPasskey, encodePasskeyCleartext, hasExcludedPasskey, isDirectWritableSafe } from "./passkey";
 import { getUserData } from "./userData";
 import { advise } from "./search";
 import { getApiUrl, getVerifier } from "../lib/utils";
@@ -118,7 +118,8 @@ async function readItem(safe, entryId) {
 // Reread the passkey item from the server, increase its counter by one and save it back
 // (compare-and-swap on the item revision, retried if the item changed meanwhile).
 // Returns the passkey with the saved counter: the value to be used in this authentication.
-async function incrementPasskeyCounter(entryId) {
+// needsPrfSecret: a passkey saved before PRF support gets its PRF secret in the same save.
+async function incrementPasskeyCounter(entryId, needsPrfSecret = false) {
     const hit = findItem(entryId); // locates the safe (and its key) only, no item data is trusted
     if (!hit) throw new Error("Passkey not found");
     const { safe, item: localItem } = hit;
@@ -128,6 +129,9 @@ async function incrementPasskeyCounter(entryId) {
     if (!passkey) throw new Error("Passkey not found");
 
     const updatedPasskey = { ...passkey, counter: (Number(passkey.counter) || 0) + 1 };
+    if (needsPrfSecret && !updatedPasskey.prfSecret) {
+        updatedPasskey.prfSecret = PasskeyGenerator.generatePrfSecret();
+    }
     const cleartext = (item.cleartext || []).slice(0, 6);
     cleartext[PASSKEY_PAYLOAD_INDEX] = JSON.stringify(updatedPasskey);
 
@@ -181,65 +185,56 @@ async function incrementPasskeyCounter(entryId) {
     throw new Error("Passkey counter could not be saved (conflict)");
 }
 
+// DOMException names the page may see; anything else is reported as NotAllowedError
+const WEBAUTHN_ERROR_NAMES = new Set(["NotAllowedError", "NotSupportedError", "SyntaxError", "InvalidStateError", "SecurityError"]);
+
 async function get(message, askExtension) {
-    const result = await advise(message);
-    //    console.log('53 result', result);
-    const { rpId, found } = result;
-    //    console.log('foundKeys', found);
-    //    console.log('rpId', rpId);
-
-    if (!found || found.length === 0) {
-        return { id: "passkey-get-response", error: "No matching passkey", errorName: "NotAllowedError" };
-    }
-
     try {
+        const publicKey = message.options.publicKey;
+        PasskeyGenerator.validatePrfRequest(publicKey); // before any UI, as a browser would
+
+        const result = await advise(message);
+        const { rpId, found } = result;
+
         const chosen = await chooseFound(found, rpId, askExtension);
         if (chosen === null) {
             return { id: "passkey-get-response", error: "Passkey selection cancelled", errorName: "NotAllowedError" };
         }
         // the counter must be stored before the assertion is made
-        const { passkey } = await incrementPasskeyCounter(found[chosen].item._id);
-        const publicKey = message.options.publicKey;
-        const assertion = await PasskeyGenerator.usePasskey(
-            passkey,
-            PasskeyGenerator.base64UrlToArrayBuffer(publicKey.challenge), // base64url -> bytes
-            {
-                origin: message.options.origin,
-                rpId: publicKey.rpId || rpId,
-                userVerification: publicKey.userVerification,
-            }
+        const { passkey } = await incrementPasskeyCounter(
+            found[chosen].item._id,
+            PasskeyGenerator.isPrfRequested(publicKey)
         );
+        // const publicKey = message.options.publicKey;
+
+        const assertion = await PasskeyGenerator.getAssertion(message, passkey);
+
         // all binary fields are base64url strings
         return { id: "passkey-get-response", assertion };
     } catch (e) {
-        //        console.log('error in get ', e);
-        return { id: "passkey-get-response", error: String(e?.message || e), errorName: "NotAllowedError" };
+        const errorName = WEBAUTHN_ERROR_NAMES.has(e?.name) ? e.name : "NotAllowedError";
+        return { id: "passkey-get-response", error: String(e?.message || e), errorName };
     }
 }
 
+// Throws if the item was not saved: the site must not get a credential PassHub does not have.
 async function savePasskey(safe, encryptedPasskeyItem, folder = 0) {
-    try {
-        const response = await axios.post(`${getApiUrl()}items.php`, {
-            verifier: getVerifier(),
-            vault: safe.id,
-            folder,
-            encrypted_data: encryptedPasskeyItem,
-        });
-        const result = response.data;
+    const response = await axios.post(`${getApiUrl()}items.php`, {
+        verifier: getVerifier(),
+        vault: safe.id,
+        folder,
+        encrypted_data: encryptedPasskeyItem,
+    });
+    const result = response.data;
 
-        if (result.status === "login") {
-            props.onError("PassHub session expired");
-            window.location.href = "expired.php";
-            return;
-        }
-        if (result.status !== "Ok") {
-            throw new Error(result.status || "Passkey could not be saved");
-        }
-        return result;
-
-    } catch (e) {
-        console.log('79 error ', e)
+    if (result?.status === "login") {
+        window.location.href = "expired.php";
+        throw new Error("PassHub session expired");
     }
+    if (result?.status !== "Ok") {
+        throw new Error(/*result?.status || */"Passkey could not be saved");
+    }
+    return result;
 }
 
 
@@ -247,24 +242,24 @@ const isIpHost = (host) => /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes
 const isLocalhost = (host) => host === "localhost" || host.endsWith(".localhost");
 
 // WebAuthn origin check: returns an error string, or null if the origin and the rpId are acceptable.
-// - options.origin must be a valid secure origin (https, or http for localhost/loopback only);
+// - message.origin must be a valid secure origin (https, or http for localhost/loopback only);
 // - it must match the origin of the page url reported by the extension;
 // - rpId (default: the origin host) must be the origin host or its registrable-domain suffix.
 function verifyPasskeyOrigin(message) {
     const options = message?.options;
     const publicKey = options?.publicKey;
-    if (!options || !publicKey || typeof options.origin !== "string") {
+    if (!options || !publicKey || typeof message.origin !== "string") {
         return "Passkey origin is missing";
     }
 
     let origin;
     try {
-        origin = new URL(options.origin);
+        origin = new URL(message.origin);
     } catch (e) {
         return "Passkey origin is invalid";
     }
     // must be a bare origin: no credentials, path, query or fragment
-    if (origin.origin !== options.origin.replace(/\/$/, "")) {
+    if (message.origin !== message.origin.replace(/\/$/, "")) {
         return "Passkey origin is invalid";
     }
     const host = origin.hostname.toLowerCase();
@@ -273,18 +268,6 @@ function verifyPasskeyOrigin(message) {
         (origin.protocol === "http:" && (isLocalhost(host) || host === "127.0.0.1" || host === "[::1]"));
     if (!secure) {
         return "Passkey origin is not secure";
-    }
-
-    if (message.url) {
-        let pageOrigin;
-        try {
-            pageOrigin = new URL(message.url).origin;
-        } catch (e) {
-            return "Passkey page url is invalid";
-        }
-        if (pageOrigin !== origin.origin) {
-            return "Passkey origin does not match the page url";
-        }
     }
 
     const rpId = (message.id === "passkey-create" ? publicKey.rp?.id : publicKey.rpId) ?? host;
@@ -320,7 +303,6 @@ async function passkeyRequest(message, askExtension) {
     if (message.id == 'passkey-create' || message.id == 'passkey-get') {
         const originError = verifyPasskeyOrigin(message);
         if (originError) {
-            //            console.log('passkey origin rejected:', originError, message);
             return {
                 id: message.id + "-response",
                 error: originError,
@@ -332,9 +314,19 @@ async function passkeyRequest(message, askExtension) {
 
     if (message.id == 'passkey-create') {
 
-        //        console.log('got msg passkey-create', message);
-
         try {
+            // the site lists the credentials it already has for this user: do not create a second one
+            const publicKey = message.options.publicKey;
+            const rpId = publicKey.rp?.id ?? new URL(message.origin).hostname;
+            if (hasExcludedPasskey(getUserData().safes, rpId, publicKey.excludeCredentials ?? [])) {
+                return {
+                    id: "passkey-create-response",
+                    error: "A passkey for this account already exists in PassHub",
+                    errorName: "InvalidStateError",
+                    requestId: message.requestId,
+                };
+            }
+
             const location = await chooseLocation(askExtension);
             if (!location) {
                 return {
@@ -352,7 +344,7 @@ async function passkeyRequest(message, askExtension) {
                 passkeyItem.userDisplayName,
                 // passkeyItem.user.name,
                 "", //reserved for password in a combined record 
-                passkeyItem.url,
+                passkeyItem.origin,
                 JSON.stringify(passkeyItem.passkey)
             ];
 
@@ -362,47 +354,41 @@ async function passkeyRequest(message, askExtension) {
             const encryptedPasskeyItem = encryptItem(cleartext, aesKey, { version: 6 });
 
             const a = await savePasskey(safe, encryptedPasskeyItem, location.folder);
-            //        const response = await createCredentialForSite(newPasskey, options);
 
-            if (a && a.status === "Ok") {
-                // mirror the saved item locally, in the same shape as decoded server items
-                const newItem = {
-                    ...JSON.parse(encryptedPasskeyItem),
-                    _id: a.firstID,
-                    folder: location.folder || 0,
-                    cleartext,
-                    lastModified: new Date().toISOString(),
-                };
+            // mirror the saved item locally, in the same shape as decoded server items
+            const newItem = {
+                ...JSON.parse(encryptedPasskeyItem),
+                _id: a.firstID,
+                folder: location.folder || 0,
+                cleartext,
+                lastModified: new Date().toISOString(),
+            };
 
-                safe.rawItems = safe.rawItems || [];
-                safe.rawItems.push(newItem);
+            safe.rawItems = safe.rawItems || [];
+            safe.rawItems.push(newItem);
 
-                const folderId = location.folder;
-                if (!folderId || folderId == "0") {
-                    newItem.path = safe.path;
-                    safe.items = safe.items || [];
-                    safe.items.push(newItem);
-                    safe.items.sort((x, y) =>
-                        x.cleartext[0].toLowerCase().localeCompare(y.cleartext[0].toLowerCase())
-                    );
-                } else {
-                    const folder = (safe.rawFolders || []).find(f => String(f._id) === String(folderId));
-                    if (folder) {
-                        newItem.path = folder.path;
-                        folder.items = folder.items || [];
-                        folder.items.push(newItem);
-                    }
+            const folderId = location.folder;
+            if (!folderId || folderId == "0") {
+                newItem.path = safe.path;
+                safe.items = safe.items || [];
+                safe.items.push(newItem);
+                safe.items.sort((x, y) =>
+                    x.cleartext[0].toLowerCase().localeCompare(y.cleartext[0].toLowerCase())
+                );
+            } else {
+                const folder = (safe.rawFolders || []).find(f => String(f._id) === String(folderId));
+                if (folder) {
+                    newItem.path = folder.path;
+                    folder.items = folder.items || [];
+                    folder.items.push(newItem);
                 }
-                // let the UI (Root) re-render the table pane if it shows this location
-                const locationId = folderId && folderId != "0" ? folderId : safe.id;
-                passkeyAddedListeners.forEach(cb => cb(locationId));
             }
+            // let the UI (Root) re-render the table pane if it shows this location
+            const locationId = folderId && folderId != "0" ? folderId : safe.id;
+            passkeyAddedListeners.forEach(cb => cb(locationId));
 
-
-            //            console.log('98 a ', a);
             return { id: "passkey-create-response", response, requestId: message.requestId };
         } catch (e) {
-            //            console.log('error 108 ', e);
             return {
                 id: "passkey-create-response",
                 error: e?.message || "Passkey creation failed",
@@ -412,14 +398,11 @@ async function passkeyRequest(message, askExtension) {
         }
     }
     if (message.id == 'passkey-get') {
-        //        console.log('got msg passkey-create', message);
 
         // requestId lets the extension deliver the answer to the page that asked
         const reply = await get(message, askExtension);
         return { ...reply, requestId: message.requestId };
     }
 }
-
-// console.log('Extension bridge listener registered');
 
 export { passkeyRequest, onPasskeyAdded };

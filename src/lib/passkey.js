@@ -10,16 +10,10 @@ function normalizeCredentialId(value) {
 function encodePasskeyCleartext(displayFields, passkey) {
 
   try {
-    /*    
-        const result = [
-          ...(displayFields || []).slice(0, PASSKEY_PAYLOAD_INDEX),
-          JSON.stringify({ type: "passkey", passkey }),
-        ];
-    */
     const a = (displayFields || []).slice(0, PASSKEY_PAYLOAD_INDEX);
     const b = JSON.stringify({ type: "passkey", passkey });
     const result = [...a, b];
-    console.log(result)
+    // console.log(result)
     return result;
 
   } catch (e) {
@@ -27,12 +21,6 @@ function encodePasskeyCleartext(displayFields, passkey) {
     return "error 21";
   }
 
-  /*
-    return [
-      ...(displayFields || []).slice(0, PASSKEY_PAYLOAD_INDEX),
-      JSON.stringify({ type: "passkey", passkey }),
-    ];
-    */
 }
 
 function decodeEncryptedPasskey(item) {
@@ -48,18 +36,6 @@ function decodeEncryptedPasskey(item) {
 
   return null;
 }
-
-/*
-
-function hydratePasskeyItem(item) {
-  const passkey = decodeEncryptedPasskey(item);
-  if (!passkey) return item;
-
-  item.type = "passkey";
-  item.passkey = passkey;
-  return item;
-}
-*/
 
 function isDirectWritableSafe(safe) {
   return Boolean(
@@ -82,13 +58,18 @@ function hasExcludedPasskey(safes, rpId, excludeCredentials = []) {
   );
   if (!excludedIds.size) return false;
 
+  // read-only and shared safes count too: their passkeys can be used to sign in
   for (const safe of safes || []) {
-    if (!isDirectWritableSafe(safe)) continue;
+    if (!safe.key) continue; // not confirmed
 
-    for (const item of safe.rawItems || safe.items || []) {
-      if (item?.version !== 6 || item.type !== "passkey" || !item.passkey) continue;
-      if (item.passkey.rpId !== rpId) continue;
-      if (excludedIds.has(normalizeCredentialId(item.passkey.credentialId))) {
+    for (const item of safe.rawItems || []) {
+      const passkey = decodeEncryptedPasskey(item);
+      if (!passkey) continue;
+      // rpId may have been stored as a full URL (create without rp.id)
+      let storedRpId = String(passkey.rpId || "");
+      if (storedRpId.includes("://")) storedRpId = URL.parse(storedRpId)?.hostname;
+      if (storedRpId !== rpId) continue;
+      if (excludedIds.has(normalizeCredentialId(passkey.credentialId))) {
         return true;
       }
     }
@@ -101,7 +82,6 @@ export {
   encodePasskeyCleartext,
   decodeEncryptedPasskey,
   hasExcludedPasskey,
-  //  hydratePasskeyItem,
   isDirectWritableSafe,
   normalizeCredentialId,
 };

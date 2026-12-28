@@ -88,7 +88,7 @@ function PasskeyModal(props) {
         </div>
         <div>
           <ItemModalFieldNav name="Relying party" />
-          <a href={url} style={{ color: "var(--body-color" }} target="_blank">{url}</a>
+          <a href={url} style={{ color: "var(--body-color)" }} target="_blank">{url}</a>
         </div>
 
 

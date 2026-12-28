@@ -121,9 +121,9 @@ function rpIdMatches(storedRpId, requestedRpId) {
 function passkeySearch(what) {
   const publicKey = what.options?.publicKey || {};
   let rpId = publicKey.rpId;
-  if (!rpId && what.url) {
+  if (!rpId && what.origin) {
     try {
-      rpId = new URL(what.url).hostname;
+      rpId = new URL(what.origin).hostname;
     } catch (_e) { /* ignore */ }
   }
 
@@ -163,9 +163,6 @@ function passkeySearch(what) {
   } catch (error) {
     console.error("passkey search failed:", error);
   }
-
-
-
 
   return { id: "passkey-get-response", rpId, found };
 }
